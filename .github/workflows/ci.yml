@@ -48,10 +48,11 @@ jobs:
       # --target x86_64-unknown-linux-gnu` shows the set.
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libegl-dev libgbm-dev libpipewire-0.3-dev \
-            libxcb1-dev libva-dev libwayland-dev mesa-vulkan-drivers libvulkan1
+        uses: water-rs/.github/.github/actions/setup-linux-deps@main
+        with:
+          profile: desktop
+          gpu: "true"
+          runtime-fonts: "false"
       # `flame-example`'s build script runs dxc to compile WGSL to DXIL; the
       # Windows runner image does not ship it.
       - name: Install DirectX Shader Compiler
