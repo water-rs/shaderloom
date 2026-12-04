@@ -992,20 +992,34 @@ impl ShaderReflection {
         artifact_name: &str,
         include_root: &IncludeRoot<'_>,
     ) -> String {
+        let uses_workgroup = self
+            .entry_points
+            .iter()
+            .any(|entry| !entry.workgroup_memory_sizes.is_empty());
         let (wgsl_include, spv_include) = match include_root {
             IncludeRoot::OutDir => {
                 let wgsl = format!("/{artifact_name}.wgsl");
                 let spv = format!("{artifact_name}.spv");
+                let wgsl_tokens = if uses_workgroup {
+                    quote! { ::shaderloom::include_workgroup_wgsl_source!(include_str!(concat!(env!("OUT_DIR"), #wgsl))) }
+                } else {
+                    quote! { ::shaderloom::include_wgsl_source!(include_str!(concat!(env!("OUT_DIR"), #wgsl))) }
+                };
                 (
-                    quote! { ::shaderloom::include_wgsl_source!(include_str!(concat!(env!("OUT_DIR"), #wgsl))) },
+                    wgsl_tokens,
                     quote! { ::shaderloom::include_compiled_spirv!(#spv) },
                 )
             }
             IncludeRoot::Packaged(root) => {
                 let wgsl = format!("/{root}/{artifact_name}.wgsl");
                 let spv = format!("{root}/{artifact_name}.spv");
+                let wgsl_tokens = if uses_workgroup {
+                    quote! { ::shaderloom::include_workgroup_wgsl_source!(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), #wgsl))) }
+                } else {
+                    quote! { ::shaderloom::include_wgsl_source!(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), #wgsl))) }
+                };
                 (
-                    quote! { ::shaderloom::include_wgsl_source!(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), #wgsl))) },
+                    wgsl_tokens,
                     quote! { ::shaderloom::include_packaged_spirv!(#spv) },
                 )
             }

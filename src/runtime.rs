@@ -132,27 +132,7 @@ impl CompiledShader {
                 entry_point: entry_point.name,
             },
             #[cfg(target_vendor = "apple")]
-            Backend::Metal => {
-                require_passthrough(device, self.label);
-                let metallib = self
-                    .metallib
-                    .unwrap_or_else(|| panic!("shader '{}' has no embedded MetalLib", self.label));
-                CompiledShaderModule {
-                    module: create_passthrough_module(
-                        device,
-                        wgpu::ShaderModuleDescriptorPassthrough {
-                            label: Some(self.label),
-                            entry_points: passthrough_entry_points(std::iter::once((
-                                entry_point.metal_name,
-                                entry_point,
-                            ))),
-                            metallib: Some(Cow::Borrowed(metallib)),
-                            ..Default::default()
-                        },
-                    ),
-                    entry_point: entry_point.metal_name,
-                }
-            }
+            Backend::Metal => self.create_metal_entry_point(device, entry_point),
             #[cfg(any(target_os = "linux", target_os = "android"))]
             Backend::Vulkan => {
                 require_passthrough(device, self.label);
@@ -202,6 +182,59 @@ impl CompiledShader {
                     entry_point: entry_point.name,
                 }
             }
+        }
+    }
+
+    #[cfg(target_vendor = "apple")]
+    fn create_metal_entry_point(
+        &self,
+        device: &wgpu::Device,
+        entry_point: &CompiledEntryPoint,
+    ) -> CompiledShaderModule {
+        if !entry_point.workgroup_memory_sizes.is_empty() {
+            // Upstream wgpu 30.0.2 Metal passthrough omits threadgroup-memory sizes
+            // for `var<workgroup>` compute shaders (gfx-rs/wgpu#10673 / #10800).
+            let source = self.wgsl.unwrap_or_else(|| {
+                panic!(
+                    "shader '{}' entry point '{}' uses var<workgroup> and requires \
+                     embedded WGSL on Metal until gfx-rs/wgpu#10800 ships",
+                    self.label, entry_point.name
+                )
+            });
+            // SAFETY: the WGSL source was validated at build time when this
+            // `CompiledShader` was generated.
+            let module = unsafe {
+                device.create_shader_module_trusted(
+                    wgpu::ShaderModuleDescriptor {
+                        label: Some(self.label),
+                        source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(source)),
+                    },
+                    wgpu::ShaderRuntimeChecks::unchecked(),
+                )
+            };
+            return CompiledShaderModule {
+                module,
+                entry_point: entry_point.name,
+            };
+        }
+        require_passthrough(device, self.label);
+        let metallib = self
+            .metallib
+            .unwrap_or_else(|| panic!("shader '{}' has no embedded MetalLib", self.label));
+        CompiledShaderModule {
+            module: create_passthrough_module(
+                device,
+                wgpu::ShaderModuleDescriptorPassthrough {
+                    label: Some(self.label),
+                    entry_points: passthrough_entry_points(std::iter::once((
+                        entry_point.metal_name,
+                        entry_point,
+                    ))),
+                    metallib: Some(Cow::Borrowed(metallib)),
+                    ..Default::default()
+                },
+            ),
+            entry_point: entry_point.metal_name,
         }
     }
 
@@ -532,7 +565,6 @@ fn passthrough_entry_points<'a>(
             .map(|(name, entry)| wgpu::PassthroughShaderEntryPoint {
                 name: Cow::Borrowed(name),
                 workgroup_size: entry.workgroup_size,
-                workgroup_memory_sizes: Cow::Borrowed(entry.workgroup_memory_sizes),
             })
             .collect(),
     )
@@ -684,6 +716,27 @@ macro_rules! include_wgsl_source {
 #[cfg(not(any(feature = "gles", target_arch = "wasm32")))]
 #[macro_export]
 macro_rules! include_wgsl_source {
+    ($source:expr) => {
+        None
+    };
+}
+
+/// Includes WGSL for shaders that declare `var<workgroup>`, including on Apple
+/// targets where crates.io wgpu 30.0.2 Metal passthrough omits threadgroup-memory
+/// sizes (gfx-rs/wgpu#10673 / #10800).
+#[cfg(any(feature = "gles", target_arch = "wasm32", target_vendor = "apple"))]
+#[macro_export]
+macro_rules! include_workgroup_wgsl_source {
+    ($source:expr) => {
+        Some($source)
+    };
+}
+
+/// Omits WGSL for `var<workgroup>` shaders on targets whose passthrough backend
+/// handles workgroup memory natively.
+#[cfg(not(any(feature = "gles", target_arch = "wasm32", target_vendor = "apple")))]
+#[macro_export]
+macro_rules! include_workgroup_wgsl_source {
     ($source:expr) => {
         None
     };
