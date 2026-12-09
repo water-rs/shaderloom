@@ -192,7 +192,7 @@ impl CompiledShader {
         entry_point: &CompiledEntryPoint,
     ) -> CompiledShaderModule {
         if !entry_point.workgroup_memory_sizes.is_empty() {
-            // Upstream wgpu 30.0.2 Metal passthrough omits threadgroup-memory sizes
+            // Upstream wgpu 31.0.1 Metal passthrough omits threadgroup-memory sizes
             // for `var<workgroup>` compute shaders (gfx-rs/wgpu#10673 / #10800).
             let source = self.wgsl.unwrap_or_else(|| {
                 panic!(
@@ -722,7 +722,7 @@ macro_rules! include_wgsl_source {
 }
 
 /// Includes WGSL for shaders that declare `var<workgroup>`, including on Apple
-/// targets where crates.io wgpu 30.0.2 Metal passthrough omits threadgroup-memory
+/// targets where crates.io wgpu 31.0.1 Metal passthrough omits threadgroup-memory
 /// sizes (gfx-rs/wgpu#10673 / #10800).
 #[cfg(any(feature = "gles", target_arch = "wasm32", target_vendor = "apple"))]
 #[macro_export]

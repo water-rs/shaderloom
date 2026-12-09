@@ -530,6 +530,9 @@ const fn is_msl_version_error(error: &msl::Error) -> bool {
             | msl::Error::UnsupportedArrayOf(_)
             | msl::Error::UnsupportedRayTracing
             | msl::Error::UnsupportedCooperativeMatrix
+            | msl::Error::UnsupportedDebugPrintf
+            | msl::Error::UnsupportedMeshShader
+            | msl::Error::PerVertexNotSupported
     )
 }
 
@@ -574,6 +577,10 @@ fn generate_hlsl_entry_point(
 ) -> (String, String) {
     let pipeline_options = hlsl::PipelineOptions {
         entry_point: Some((entry.stage, entry.name.clone())),
+        // Ahead-of-time compilation has no pipeline sample count; disabling the
+        // single-sample-only `noperspective centroid` conservative-depth rewrite
+        // keeps the DXIL valid for both single-sample and MSAA pipelines.
+        multisampled: true,
     };
     let mut source = String::new();
     let mut writer = hlsl::Writer::new(&mut source, options, &pipeline_options);
@@ -778,6 +785,7 @@ impl ShaderReflection {
                     descriptor_set: binding.group,
                     binding: *next,
                     binding_array_size: None,
+                    external_texture: false,
                 },
             );
             *next += 1;
@@ -1063,7 +1071,7 @@ impl ShaderReflection {
                 .filter(|binding| binding.group == group)
                 .map(|binding| {
                     let index = Literal::u32_unsuffixed(binding.binding);
-                    let visibility = Literal::u32_unsuffixed(binding.visibility);
+                    let visibility = rust_visibility(binding.visibility);
                     let ty = binding
                         .rust_type
                         .parse::<TokenStream>()
@@ -1071,7 +1079,7 @@ impl ShaderReflection {
                     quote! {
                         ::shaderloom::wgpu::BindGroupLayoutEntry {
                             binding: #index,
-                            visibility: ::shaderloom::wgpu::ShaderStages::from_bits_retain(#visibility),
+                            visibility: #visibility,
                             ty: #ty,
                             count: None,
                         }
@@ -1246,13 +1254,38 @@ fn rust_view_dimension(dimension: ImageDimension, arrayed: bool) -> &'static str
     }
 }
 
+const STAGE_VERTEX: u32 = 1 << 0;
+const STAGE_FRAGMENT: u32 = 1 << 1;
+const STAGE_COMPUTE: u32 = 1 << 2;
+
 fn stage_visibility(stage: ShaderStage) -> u32 {
     match stage {
-        ShaderStage::Vertex => 1,
-        ShaderStage::Fragment => 2,
-        ShaderStage::Compute => 4,
+        ShaderStage::Vertex => STAGE_VERTEX,
+        ShaderStage::Fragment => STAGE_FRAGMENT,
+        ShaderStage::Compute => STAGE_COMPUTE,
         other => panic!("shader AOT does not support {other:?} stages"),
     }
+}
+
+fn rust_visibility(visibility: u32) -> TokenStream {
+    if visibility == STAGE_VERTEX | STAGE_FRAGMENT {
+        return quote! { ::shaderloom::wgpu::ShaderStages::VERTEX_FRAGMENT };
+    }
+    let mut stages = Vec::new();
+    if visibility & STAGE_VERTEX != 0 {
+        stages.push(quote! { ::shaderloom::wgpu::ShaderStages::VERTEX });
+    }
+    if visibility & STAGE_FRAGMENT != 0 {
+        stages.push(quote! { ::shaderloom::wgpu::ShaderStages::FRAGMENT });
+    }
+    if visibility & STAGE_COMPUTE != 0 {
+        stages.push(quote! { ::shaderloom::wgpu::ShaderStages::COMPUTE });
+    }
+    let mut stages = stages.into_iter();
+    let first = stages
+        .next()
+        .expect("reflected bindings are asserted to be used by at least one entry point");
+    stages.fold(first, |acc, stage| quote! { #acc.union(#stage) })
 }
 
 fn stage_token(stage: ShaderStage) -> &'static str {
@@ -1390,7 +1423,31 @@ mod tests {
         }
         let rust = reflection.rust_expression("test.wgsl", "test_shader", &IncludeRoot::OutDir);
         assert!(rust.contains("CompiledShader::new"));
-        assert!(rust.contains("ShaderStages::from_bits_retain(3)"));
+        assert!(rust.contains("ShaderStages::VERTEX_FRAGMENT"));
+    }
+
+    #[test]
+    fn rust_visibility_emits_const_wgpu_stage_flags() {
+        assert_eq!(
+            format_rust_tokens(&rust_visibility(STAGE_VERTEX)),
+            "::shaderloom::wgpu::ShaderStages::VERTEX"
+        );
+        assert_eq!(
+            format_rust_tokens(&rust_visibility(STAGE_FRAGMENT)),
+            "::shaderloom::wgpu::ShaderStages::FRAGMENT"
+        );
+        assert_eq!(
+            format_rust_tokens(&rust_visibility(STAGE_COMPUTE)),
+            "::shaderloom::wgpu::ShaderStages::COMPUTE"
+        );
+        assert_eq!(
+            format_rust_tokens(&rust_visibility(STAGE_VERTEX | STAGE_FRAGMENT)),
+            "::shaderloom::wgpu::ShaderStages::VERTEX_FRAGMENT"
+        );
+        assert_eq!(
+            format_rust_tokens(&rust_visibility(STAGE_VERTEX | STAGE_COMPUTE)),
+            "::shaderloom::wgpu::ShaderStages::VERTEX\n    .union(::shaderloom::wgpu::ShaderStages::COMPUTE)"
+        );
     }
 
     /// The emitted module must not negate the clip-space Y of `@builtin(position)`.

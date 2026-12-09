@@ -345,6 +345,7 @@ impl FlameRenderer {
             format: Self::FILM_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let film_view = film.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -361,6 +362,7 @@ impl FlameRenderer {
             format: Self::FILM_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let bloom_down_view = bloom_down.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -377,6 +379,7 @@ impl FlameRenderer {
             format: Self::FILM_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let bloom_temp_view = bloom_temp.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -393,6 +396,7 @@ impl FlameRenderer {
             format: Self::FILM_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let bloom_blur_view = bloom_blur.create_view(&wgpu::TextureViewDescriptor::default());
 
